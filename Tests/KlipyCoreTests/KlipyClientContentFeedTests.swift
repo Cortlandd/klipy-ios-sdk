@@ -25,7 +25,9 @@ final class KlipyClientContentFeedTests: XCTestCase {
         client = KlipyClient(
             configuration: .init(apiKey: apiKey),
             customerId: customerId,
-            urlSession: session
+            urlSession: session,
+            browserUserAgent: { "Mozilla/5.0 (SDK response tests)" },
+            adContext: { _ in [:] }
         )
         Mocker.mode = .optin
     }
@@ -144,5 +146,108 @@ final class KlipyClientContentFeedTests: XCTestCase {
         XCTAssertEqual(page.data[0].media?.slug, "cheer")
         XCTAssertEqual(page.data[1].advertisement?.content, "https://klipy.com/advertisement/search-example")
         XCTAssertEqual(page.data[2].media?.slug, "celebrate")
+    }
+
+    func testFeedRejectsFalseResultBeforeDecodingItsPayload() async throws {
+        for response in [
+            #"{"result":false,"data":{"data":[],"current_page":1,"per_page":24,"has_next":false},"message":"Rejected"}"#,
+            #"{"result":false,"message":"Rejected"}"#,
+        ] {
+            Mocker.removeAll()
+            let body = Data(response.utf8)
+            registerGET(path: "gifs/trending", responseBody: body)
+
+            do {
+                _ = try await client.trendingContent(kind: .gif)
+                XCTFail("Expected result:false to reject the feed.")
+            } catch let KlipyError.apiError(responseBody) {
+                XCTAssertEqual(responseBody, body)
+            } catch {
+                XCTFail("Expected an API rejection, got \(error).")
+            }
+        }
+    }
+
+    func testFeedRejectsInvalidResultFlagsAndPayloadTypes() async throws {
+        let page = #"{"data":[],"current_page":1,"per_page":24,"has_next":false}"#
+        let responses = [
+            "{\"data\":\(page)}",
+            "{\"result\":null,\"data\":\(page)}",
+            "{\"result\":\"true\",\"data\":\(page)}",
+            "{\"result\":1,\"data\":\(page)}",
+            #"{"result":true"#,
+            #"{"result":true}"#,
+            #"{"result":true,"data":null}"#,
+            #"{"result":true,"data":"invalid page"}"#,
+            #"{"result":true,"data":{"data":[42],"current_page":1,"per_page":24,"has_next":false}}"#,
+        ]
+
+        for response in responses {
+            Mocker.removeAll()
+            registerGET(path: "gifs/search", responseBody: Data(response.utf8))
+
+            do {
+                _ = try await client.searchContent(kind: .gif, query: "hello")
+                XCTFail("Expected an invalid feed response to fail decoding.")
+            } catch KlipyError.decodingError {
+                // A true result still requires the requested page and item types.
+            } catch {
+                XCTFail("Expected a decoding error, got \(error).")
+            }
+        }
+    }
+
+    func testAutocompletePropagatesAPIRejections() async throws {
+        for response in [#"{"result":false,"data":[]}"#, #"{"result":false}"#] {
+            Mocker.removeAll()
+            let body = Data(response.utf8)
+            registerGET(path: "autocomplete/hello", responseBody: body)
+
+            do {
+                _ = try await client.autocomplete(q: "hello")
+                XCTFail("Expected autocomplete to propagate result:false.")
+            } catch let KlipyError.apiError(responseBody) {
+                XCTAssertEqual(responseBody, body)
+            } catch {
+                XCTFail("Expected an API rejection, got \(error).")
+            }
+        }
+    }
+
+    func testAutocompletePropagatesInvalidResponses() async throws {
+        for response in [
+            #"{"data":[]}"#,
+            #"{"result":null,"data":[]}"#,
+            #"{"result":"true","data":[]}"#,
+            #"{"result":true"#,
+            #"{"result":true}"#,
+            #"{"result":true,"data":{}}"#,
+            #"{"result":true,"data":[42]}"#,
+        ] {
+            Mocker.removeAll()
+            registerGET(path: "autocomplete/hello", responseBody: Data(response.utf8))
+
+            do {
+                _ = try await client.autocomplete(q: "hello")
+                XCTFail("Expected autocomplete to propagate an invalid response.")
+            } catch KlipyError.decodingError {
+                // Invalid responses must remain distinguishable from an empty suggestion list.
+            } catch {
+                XCTFail("Expected a decoding error, got \(error).")
+            }
+        }
+    }
+
+    func testAutocompleteAcceptsSuccessfulEmptySuggestions() async throws {
+        registerGET(path: "autocomplete/hello", responseBody: Data(#"{"result":true,"data":[]}"#.utf8))
+
+        let suggestions = try await client.autocomplete(q: "hello")
+
+        XCTAssertEqual(suggestions, [])
+    }
+
+    private func registerGET(path: String, responseBody: Data) {
+        let url = URL(string: "https://api.klipy.com/api/v1/\(apiKey)/\(path)")!
+        Mock(url: url, ignoreQuery: true, contentType: .json, statusCode: 200, data: [.get: responseBody]).register()
     }
 }

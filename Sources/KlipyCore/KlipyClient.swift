@@ -12,23 +12,49 @@ public final class KlipyClient: @unchecked Sendable {
 
     public let configuration: KlipyConfiguration
     private let urlSession: URLSession
+    private let browserUserAgent: @Sendable () async -> String
+    private let adContext: @Sendable (String) async -> [String: String]
     
     private let resolvedCustomerId: String
 
-    public init(
+    public convenience init(
         configuration: KlipyConfiguration,
         customerId: String? = nil,
         urlSession: URLSession = .shared
     ) {
+        self.init(
+            configuration: configuration,
+            customerId: customerId,
+            urlSession: urlSession,
+            browserUserAgent: { await KlipyBrowserUserAgentProvider.shared.userAgent() }
+        )
+    }
+
+    init(
+        configuration: KlipyConfiguration,
+        customerId: String? = nil,
+        urlSession: URLSession = .shared,
+        browserUserAgent: @escaping @Sendable () async -> String,
+        adContext: @escaping @Sendable (String) async -> [String: String] = {
+            await KlipyAdRequestContext.defaultQueryItems(userAgent: $0)
+        }
+    ) {
         self.configuration = configuration
         self.urlSession = urlSession
+        self.browserUserAgent = browserUserAgent
+        self.adContext = adContext
         self.resolvedCustomerId = KlipyCustomerIdProvider.resolve(provided: customerId)
     }
 
     /// Creates a client with default base URL.
     public static func live(apiKey: String) -> KlipyClient {
+        live(apiKey: apiKey, apiBaseURL: KlipyConfiguration.defaultAPIBaseURL)
+    }
+
+    /// Creates an independent client for an explicit API origin or versioned API root.
+    public static func live(apiKey: String, apiBaseURL: URL) -> KlipyClient {
         KlipyClient(
-            configuration: KlipyConfiguration(apiKey: apiKey),
+            configuration: KlipyConfiguration(apiKey: apiKey, apiBaseURL: apiBaseURL),
             urlSession: .shared
         )
     }
@@ -41,8 +67,17 @@ private extension KlipyClient {
         pathComponents: [String],
         queryItems: [String: String] = [:]
     ) throws -> URL {
-        var url = KlipyConfiguration.apiBaseURL
-        for component in pathComponents {
+        guard let base = URLComponents(url: configuration.apiBaseURL, resolvingAgainstBaseURL: false),
+              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = base.host, !host.isEmpty,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil
+        else { throw KlipyError.invalidURL }
+
+        var url = configuration.apiBaseURL
+        let hasAPIRoot = url.path.split(separator: "/").suffix(2).elementsEqual(["api", "v1"])
+        let componentsToAppend = hasAPIRoot && pathComponents.starts(with: ["api", "v1"])
+            ? Array(pathComponents.dropFirst(2)) : pathComponents
+        for component in componentsToAppend {
             url.appendPathComponent(component)
         }
 
@@ -66,7 +101,7 @@ private extension KlipyClient {
         body: Data? = nil
     ) async throws -> T {
         let url = try buildURL(pathComponents: pathComponents, queryItems: queryItems)
-        let browserUserAgent = await KlipyBrowserUserAgentProvider.shared.userAgent()
+        let browserUserAgent = await self.browserUserAgent()
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.httpBody = body
@@ -88,7 +123,11 @@ private extension KlipyClient {
 
             do {
                 let decoder = JSONDecoder()
+                let status = try decoder.decode(ResponseResult.self, from: data)
+                guard status.result else { throw KlipyError.apiError(body: data) }
                 return try decoder.decode(T.self, from: data)
+            } catch let error as KlipyError {
+                throw error
             } catch {
                 throw KlipyError.decodingError(underlying: error)
             }
@@ -104,8 +143,8 @@ private extension KlipyClient {
 
 public extension KlipyClient {
     private func defaultContentQueryItems() async -> [String: String] {
-        let browserUserAgent = await KlipyBrowserUserAgentProvider.shared.userAgent()
-        return await KlipyAdRequestContext.defaultQueryItems(userAgent: browserUserAgent)
+        let browserUserAgent = await self.browserUserAgent()
+        return await adContext(browserUserAgent)
     }
 
     private func contentPage(
@@ -430,33 +469,23 @@ public extension KlipyClient {
     ) async throws -> [String] {
         let path = [
             "api", "v1", configuration.apiKey,
-            "search-autocomplete", q
+            "autocomplete", q
         ]
         let params = ["limit": limit.description]
 
-        do {
-            let envelope: KlipyEnvelope<[String]> = try await request(
-                pathComponents: path,
-                queryItems: params
-            )
-            return envelope.data
-        } catch let KlipyError.transportError(underlying: underlying) {
-            // request() wrapped a decoding error inside transportError
-            if let kerr = underlying as? KlipyError,
-               case .decodingError = kerr {
-                // Bad / empty JSON → treat as "no suggestions"
-                return []
-            }
-            // Other underlying transport errors should still bubble up
-            throw KlipyError.transportError(underlying: underlying)
-        /// Special case to handle Empty JSON
-        } catch KlipyError.decodingError {
-            // In case request() ever surfaces decodingError directly
-            return []
-        }
+        let envelope: KlipyEnvelope<[String]> = try await request(
+            pathComponents: path,
+            queryItems: params
+        )
+        return envelope.data
     }
 
 }
 
 /// Marker type for endpoints that return an empty response.
 private struct EmptyResponse: Codable {}
+
+/// Every SDK endpoint must explicitly confirm success before its payload is decoded.
+private struct ResponseResult: Decodable {
+    let result: Bool
+}

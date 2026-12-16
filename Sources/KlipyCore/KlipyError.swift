@@ -11,6 +11,7 @@ import Foundation
 public enum KlipyError: Error, Sendable {
     case invalidURL
     case httpError(statusCode: Int, body: Data?)
+    case apiError(body: Data)
     case decodingError(underlying: Error)
     case transportError(underlying: Error)
     case invalidParameters(message: String)
@@ -58,6 +59,9 @@ extension KlipyError: CustomStringConvertible {
                 bodySnippet = ""
             }
             return "Klipy: HTTP \(statusCode)\(bodySnippet)"
+        case .apiError(let body):
+            let bodySnippet = String(data: body, encoding: .utf8) ?? ""
+            return "Klipy: API rejected the request body=\(bodySnippet)"
         case .decodingError(let underlying):
             return "Failed to decode Klipy response: \(underlying.localizedDescription)"
         case .transportError(let underlying):

@@ -29,4 +29,14 @@ final class KlipyErrorTests: XCTestCase {
             "Network/transport error: \(URLError(.badServerResponse).localizedDescription)"
         )
     }
+
+    func testAPIRejectionDescriptionPreservesBodyWithoutReportingConnectivityFailure() {
+        let response = #"{"result":false,"message":"Rejected"}"#
+        let error = KlipyError.apiError(body: Data(response.utf8))
+
+        XCTAssertTrue(error.description.contains("API rejected the request"))
+        XCTAssertTrue(error.description.contains(response))
+        XCTAssertFalse(error.isConnectivityError)
+        XCTAssertFalse(KlipyError.isConnectivityIssue(error))
+    }
 }

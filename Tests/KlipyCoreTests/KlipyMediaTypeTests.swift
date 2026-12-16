@@ -9,6 +9,16 @@ import XCTest
 @testable import KlipyCore
 
 final class KlipyMediaTypeTests: XCTestCase {
+    func testStaticMemeResponseUsesTheMemeTypeAndShareRoute() throws {
+        for wireType in ["static-meme", "meme"] {
+            let data = Data("{\"id\":42,\"slug\":\"example-meme\",\"type\":\"\(wireType)\"}".utf8)
+            let media = try JSONDecoder().decode(KlipyMedia.self, from: data)
+
+            XCTAssertEqual(media.type, .meme)
+            XCTAssertEqual(media.canonicalShareURL.absoluteString, "https://klipy.com/explore/static-memes/example-meme")
+        }
+    }
+
     func testPathSegmentsMatchThePublicAPIRoutes() {
         XCTAssertEqual(KlipyMediaType.gif.pathSegment, "gifs")
         XCTAssertEqual(KlipyMediaType.sticker.pathSegment, "stickers")

@@ -52,7 +52,7 @@ https://github.com/Cortlandd/klipy-ios-sdk.git
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Cortlandd/klipy-ios-sdk.git", from: "1.3.2")
+    .package(url: "https://github.com/Cortlandd/klipy-ios-sdk.git", from: "1.4.0")
 ],
 targets: [
     .target(
@@ -78,8 +78,32 @@ The SDK needs a Klipy API key, but your integration should still avoid checking 
 - If you prefer build settings, define a `KLIPY_API_KEY` user-defined build setting in your app target or in an untracked local `.xcconfig`. The example apps already map that build setting into the app's `Info.plist`.
 - Create `KlipyConfiguration` or `KlipyClient.live(apiKey:)` at your app's composition boundary, then inject the client where your UI or features need it.
 - Treat a shipped iOS key as an app credential, not a secret. Anything embedded in a client app can be recovered, so use app-specific keys, keep them out of git, and rotate them if they leak or if you need to narrow access.
-- Content requests use a browser-like mobile `User-Agent` so Klipy can return ad inventory correctly, and the SDK also sends `X-Klipy-Client: klipy-ios-sdk/1.3.2 (iOS; community SDK)` so traffic still identifies itself as coming from this community-maintained iOS package.
+- Content requests use a browser-like mobile `User-Agent` so Klipy can return ad inventory correctly, and the SDK also sends `X-Klipy-Client: klipy-ios-sdk/1.4.0 (iOS; community SDK)` so traffic still identifies itself as coming from this community-maintained iOS package.
 - Ads can appear inline with normal media in trending, recent, and search feeds. The picker and tray render those ad entries automatically when Klipy returns them.
+
+## API environments and response handling
+
+Existing configuration initializers and `KlipyClient.live(apiKey:)` continue to use Production. Set an API base URL explicitly for Playground or another deployment:
+
+```swift
+let playground = KlipyClient.live(
+    apiKey: "<YOUR_PLAYGROUND_KLIPY_API_KEY>",
+    apiBaseURL: URL(string: "https://api-playground.klipy.com/api/v1")!
+)
+
+let configuration = KlipyConfiguration(
+    apiKey: "<YOUR_PLAYGROUND_KLIPY_API_KEY>",
+    defaultLocale: "en-US",
+    defaultPerPage: 24,
+    apiBaseURL: URL(string: "https://api-playground.klipy.com")!
+)
+```
+
+Each client owns its configuration, so Production and Playground clients can coexist. Origins and roots ending in `/api/v1` are accepted, with or without a trailing slash; the version prefix is added only once. Proxy path prefixes are preserved. Base URLs must be absolute HTTP(S) URLs without embedded credentials, query strings, or fragments. Pair each API key with its intended environment. The SDK does not retry against another environment or key.
+
+All SDK responses must explicitly contain Boolean `result: true` before their payload is accepted. HTTP success with `result: false` throws `KlipyError.apiError(body:)`, preserving the original response body. Missing, null, or non-Boolean results and malformed payloads throw `decodingError`; HTTP and transport failures retain their existing error cases. Share, report, and hide actions accept `{"result":true}` without a `data` field. Valid empty lists remain successful results. Autocomplete uses `/api/v1/{apiKey}/autocomplete/{query}`, and failures now propagate instead of becoming empty suggestions.
+
+Current clip responses expose `file.url`, `file.thumbnail_url`, and `file.thumbnail_url_webp`. `KlipyMediaFile` preserves these raw fields as `url`, `thumbnailURL`, and `thumbnailURLWebP`; `mp4URL`, `previewURL`, and `webpURL` resolve the corresponding media assets. `gifURL` uses `thumbnail_url` only when its URL identifies a GIF. Existing flat and bucketed file variants and `file_meta` dimensions remain supported. The API's `static-meme` type maps to `.meme`, including its `/explore/static-memes/` canonical share route.
 
 ## Quick Start
 

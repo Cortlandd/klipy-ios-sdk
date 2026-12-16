@@ -113,6 +113,13 @@ public struct KlipyMediaFileBucket: Codable, Sendable, Equatable {
 ///
 /// Clip responses:
 /// "file": {
+///   "url": "https://.../clip.mp4",
+///   "thumbnail_url": "https://.../thumbnail",
+///   "thumbnail_url_webp": "https://.../thumbnail.webp"
+/// }
+///
+/// Flat clip variants are also supported:
+/// "file": {
 ///   "mp4": "https://...",
 ///   "gif": "https://.../something.gif",
 ///   "webp": "https://.../something.webp"
@@ -129,6 +136,21 @@ public struct KlipyMediaFile: Codable, Sendable, Equatable {
     public let gif: URL?
     public let webp: URL?
 
+    /// Clip media asset returned in `file.url`.
+    public let url: URL?
+
+    /// Clip preview asset returned in `file.thumbnail_url`, without assuming its format.
+    public let thumbnailURL: URL?
+
+    /// Clip WebP preview asset returned in `file.thumbnail_url_webp`.
+    public let thumbnailURLWebP: URL?
+
+    private enum CodingKeys: String, CodingKey {
+        case hd, md, sm, xs, mp4, gif, webp, url
+        case thumbnailURL = "thumbnail_url"
+        case thumbnailURLWebP = "thumbnail_url_webp"
+    }
+
     // Public memberwise-style initializer for use outside the module.
     public init(
         hd: KlipyMediaFileBucket? = nil,
@@ -139,6 +161,22 @@ public struct KlipyMediaFile: Codable, Sendable, Equatable {
         gif: URL? = nil,
         webp: URL? = nil
     ) {
+        self.init(hd: hd, md: md, sm: sm, xs: xs, mp4: mp4, gif: gif, webp: webp, url: nil)
+    }
+
+    /// Creates file variants that include the API's current clip asset and thumbnail fields.
+    public init(
+        hd: KlipyMediaFileBucket? = nil,
+        md: KlipyMediaFileBucket? = nil,
+        sm: KlipyMediaFileBucket? = nil,
+        xs: KlipyMediaFileBucket? = nil,
+        mp4: URL? = nil,
+        gif: URL? = nil,
+        webp: URL? = nil,
+        url: URL?,
+        thumbnailURL: URL? = nil,
+        thumbnailURLWebP: URL? = nil
+    ) {
         self.hd = hd
         self.md = md
         self.sm = sm
@@ -146,6 +184,9 @@ public struct KlipyMediaFile: Codable, Sendable, Equatable {
         self.mp4 = mp4
         self.gif = gif
         self.webp = webp
+        self.url = url
+        self.thumbnailURL = thumbnailURL
+        self.thumbnailURLWebP = thumbnailURLWebP
     }
 }
 
@@ -214,7 +255,11 @@ public struct KlipyMedia: Codable, Identifiable, Sendable, Equatable {
         }
 
         self.slug        = (try? c.decode(String.self, forKey: .slug)) ?? self.id
-        self.type        = (try? c.decode(KlipyMediaType.self, forKey: .type)) ?? .gif
+        if (try? c.decode(String.self, forKey: .type)) == "static-meme" {
+            self.type = .meme
+        } else {
+            self.type = (try? c.decode(KlipyMediaType.self, forKey: .type)) ?? .gif
+        }
         self.title       = try? c.decode(String.self, forKey: .title)
         self.file        = try? c.decode(KlipyMediaFile.self, forKey: .file)
         self.fileMeta    = try? c.decode(KlipyMediaFileMeta.self, forKey: .fileMeta)
@@ -286,7 +331,7 @@ public extension KlipyMedia {
     /// Best still image to show in grids / previews.
     ///
     /// - First try bucketed assets (sm/xs webp/gif/jpg).
-    /// - If that fails and this is a clip, fall back to flat `file.webp/gif/mp4`.
+    /// - Clips also use flat image variants or thumbnail fields before a video fallback.
     /// - Does **not** use `blurPreview` as a URL.
     var previewURL: URL? {
         // 1. Normal bucketed assets
@@ -300,10 +345,12 @@ public extension KlipyMedia {
             return url
         }
 
-        // 2. Clip flat shape
+        // 2. Clip image assets, then the existing flat video fallback.
         if type == .clip {
             if let webp = file?.webp { return webp }
             if let gif  = file?.gif  { return gif }
+            if let webp = file?.thumbnailURLWebP { return webp }
+            if let thumbnail = file?.thumbnailURL { return thumbnail }
             if let mp4  = file?.mp4  { return mp4 }
         }
 
@@ -315,6 +362,7 @@ public extension KlipyMedia {
             ?? file?.sm?.gif?.url
             ?? file?.md?.gif?.url
             ?? file?.xs?.gif?.url
+            ?? (type == .clip && file?.thumbnailURL?.pathExtension.lowercased() == "gif" ? file?.thumbnailURL : nil)
     }
 
     var mp4URL: URL? {
@@ -322,6 +370,7 @@ public extension KlipyMedia {
             ?? file?.sm?.mp4?.url
             ?? file?.md?.mp4?.url
             ?? file?.xs?.mp4?.url
+            ?? (type == .clip ? file?.url : nil)
     }
 
     var webpURL: URL? {
@@ -329,6 +378,7 @@ public extension KlipyMedia {
             ?? file?.sm?.webp?.url
             ?? file?.md?.webp?.url
             ?? file?.xs?.webp?.url
+            ?? (type == .clip ? file?.thumbnailURLWebP : nil)
     }
     
     var displayAspectRatio: CGFloat {
