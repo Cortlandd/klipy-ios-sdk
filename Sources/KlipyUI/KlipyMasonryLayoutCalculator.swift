@@ -229,7 +229,12 @@ private extension KlipyMedia {
             return CGSize(width: width, height: height)
         }
 
-        if let asset = file?.sm?.gif ?? file?.sm?.webp ?? file?.sm?.jpg ?? file?.xs?.gif ?? file?.xs?.webp ?? file?.xs?.jpg,
+        let smallFile = file?.sm
+        let extraSmallFile = file?.xs
+        let smallAsset = smallFile?.gif ?? smallFile?.webp ?? smallFile?.jpg
+        let extraSmallAsset = extraSmallFile?.gif ?? extraSmallFile?.webp ?? extraSmallFile?.jpg
+
+        if let asset = smallAsset ?? extraSmallAsset,
            let width = asset.width,
            let height = asset.height,
            width > 0,
